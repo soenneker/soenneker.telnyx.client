@@ -20,7 +20,13 @@ public sealed class TelnyxHttpClient : ITelnyxHttpClient
     private readonly IConfiguration _configuration;
     private readonly ILogger<TelnyxHttpClient> _logger;
 
-    private readonly string _clientId = $"{nameof(TelnyxHttpClient)}-{Guid.NewGuid():N}";
+    private static readonly string _prefix = nameof(TelnyxHttpClient) + "-" + System.Security.Cryptography.RandomNumberGenerator.GetHexString(16, lowercase: true);
+    private static long _nextId;
+    private readonly string _clientId = string.Create(_prefix.Length + 16, Interlocked.Increment(ref _nextId), static (buffer, id) =>
+    {
+        _prefix.AsSpan().CopyTo(buffer);
+        id.TryFormat(buffer[_prefix.Length..], out _, "x16");
+    });
     private static readonly Uri _prodBaseUrl = new("https://api.telnyx.com/v2/", UriKind.Absolute);
 
     public TelnyxHttpClient(IHttpClientCache httpClientCache, IConfiguration configuration, ILogger<TelnyxHttpClient> logger)
@@ -33,7 +39,7 @@ public sealed class TelnyxHttpClient : ITelnyxHttpClient
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
         // No closure: state passed explicitly + static lambda
-        return _httpClientCache.Get(_clientId, (configuration: _configuration, logger: _logger, prodBaseUrl: _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_clientId, (configuration: _configuration, logger: _logger), static state =>
         {
             var token = state.configuration.GetStringStrict("Telnyx:Token");
             bool logging = state.configuration.GetValue<bool>("Telnyx:RequestResponseLogging");
@@ -44,28 +50,31 @@ public sealed class TelnyxHttpClient : ITelnyxHttpClient
             {
                 handlerFactories =
                 [
-                    () => new HttpClientLoggingHandler(state.logger, new HttpClientLoggingOptions
-                    {
-                        LogLevel = LogLevel.Debug,
-                        LogRequestBody = true,
-                        LogResponseBody = true,
-                        LogQueryString = true,
-                        RedactedHeaders = ["Authorization"]
-                    })
+                    CreateLoggingFactory(state.logger)
                 ];
             }
 
             return new HttpClientOptions
             {
-                BaseAddress = state.prodBaseUrl,
+                BaseAddress = _prodBaseUrl,
                 DelegatingHandlerFactories = handlerFactories,
                 DefaultRequestHeaders = new System.Collections.Generic.Dictionary<string, string>
                 {
-                    { "Authorization", $"Bearer {token}" }
+                    { "Authorization", "Bearer " + token }
                 }
             };
         }, cancellationToken);
     }
+
+    private static Func<System.Net.Http.DelegatingHandler> CreateLoggingFactory(ILogger logger) =>
+        () => new HttpClientLoggingHandler(logger, new HttpClientLoggingOptions
+        {
+            LogLevel = LogLevel.Debug,
+            LogRequestBody = true,
+            LogResponseBody = true,
+            LogQueryString = true,
+            RedactedHeaders = ["Authorization"]
+        });
 
     public void Dispose()
     {
