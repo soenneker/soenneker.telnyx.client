@@ -20,13 +20,7 @@ public sealed class TelnyxHttpClient : ITelnyxHttpClient
     private readonly IConfiguration _configuration;
     private readonly ILogger<TelnyxHttpClient> _logger;
 
-    private static readonly string _prefix = nameof(TelnyxHttpClient) + "-" + System.Security.Cryptography.RandomNumberGenerator.GetHexString(16, lowercase: true);
-    private static long _nextId;
-    private readonly string _clientId = string.Create(_prefix.Length + 16, Interlocked.Increment(ref _nextId), static (buffer, id) =>
-    {
-        _prefix.AsSpan().CopyTo(buffer);
-        id.TryFormat(buffer[_prefix.Length..], out _, "x16");
-    });
+    private readonly string _clientId = $"{nameof(TelnyxHttpClient)}-{Guid.NewGuid():N}";
     private static readonly Uri _prodBaseUrl = new("https://api.telnyx.com/v2/", UriKind.Absolute);
 
     public TelnyxHttpClient(IHttpClientCache httpClientCache, IConfiguration configuration, ILogger<TelnyxHttpClient> logger)
